@@ -28,15 +28,17 @@
 #>
 [CmdletBinding()]
 param(
-    [datetime]$Since = [datetime]'2026-12-09', [string]$ReportPath,
+    [datetime]$Since = [datetime]'2026-12-09',
+    [string]$ReportPath,
     [string]$ExtraIpsFile
 )
 
-$ErrorActionPreference = 'SilentlyContinue'$script:Findings = New-Object System.Collections.Generic.List[object]
+$ErrorActionPreference = 'SilentlyContinue'
+$script:Findings = New-Object System.Collections.Generic.List[object]
 
 function Add-Finding {
     param([string]$Severity, [string]$Check, [string]$Detail)
-    $script:Findings.Add([pscustomobject]@{ Severity =$Severity; Check = $Check; Detail =$Detail })
+    $script:Findings.Add([pscustomobject]@{ Severity = $Severity; Check = $Check; Detail = $Detail })
     $color = switch ($Severity) {
         'COMPROMISED' { 'Red' }
         'SUSPICIOUS'  { 'Yellow' }
@@ -44,7 +46,7 @@ function Add-Finding {
         'OK'          { 'Green' }
         default       { 'Gray' }
     }
-    Write-Host ("[{0}] {1}: {2}" -f $Severity,$Check, $Detail) -ForegroundColor$color
+    Write-Host ("[{0}] {1}: {2}" -f $Severity, $Check, $Detail) -ForegroundColor $color
 }
 
 # ---------------- IOC & Patch Data ----------------
@@ -55,8 +57,9 @@ $BadIPs = @(
     '217.9.250.102','130.12.182.25','45.12.53.205'
 )
 
-if ($ExtraIpsFile -and (Test-Path $ExtraIpsFile)) {$extra = Get-Content $ExtraIpsFile \vert{} ForEach-Object {$_.Trim() } | Where-Object { $_ -match '^\d{1,3}(\.\d{1,3}){3}$' }
-    if ($extra) {$BadIPs = @($BadIPs +$extra | Sort-Object -Unique) }
+if ($ExtraIpsFile -and (Test-Path $ExtraIpsFile)) {
+    $extra = Get-Content $ExtraIpsFile | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\d{1,3}(\.\d{1,3}){3}$' }
+    if ($extra) { $BadIPs = @($BadIPs + $extra | Sort-Object -Unique) }
 }
 
 $BadHashes = @(
@@ -82,14 +85,19 @@ $OobIisPatchKBs = @{
 
 $DefenderNames = 'IISNemes|AsyncRat|SuspWebShellz|IISMemLeak|IISLeak'
 
-$badIpPatterns  = @($BadIPs | ForEach-Object { [regex]::Escape($_) }) + @('194\.60\.201\.\d{1,3}')$ipRegex        = '(?<![\d.])(' + ($badIpPatterns -join '\vert{}') + ')(?![\d.])'$nemesRegex     = '(?i)((%23|#)(end)?if\b|%e2%80%a8|/\.\.\./)'
+$badIpPatterns  = @($BadIPs | ForEach-Object { [regex]::Escape($_) }) + @('194\.60\.201\.\d{1,3}')
+$ipRegex        = '(?<![\d.])(' + ($badIpPatterns -join '|') + ')(?![\d.])'
+$nemesRegex     = '(?i)((%23|#)(end)?if\b|%e2%80%a8|/\.\.\./)'
 $bypassRegex    = '(?i)\([xs]\([^)]+\)\)[^\s]*(\.\.\?|\\|\.\.%5c|%5c\.\.)'
-$badUaRegex     = '(?i)(NemesIIS-Scan/1\.0\vert{}nemesiis-py)'$combined       = "(?i)((%23|#)(end)?if\b|%e2%80%a8|/\.\.\./|aspnet_webadmin|\([xs]\([^)]+\)\)|NemesIIS-Scan/1\.0|nemesiis-py)|$ipRegex"
+$badUaRegex     = '(?i)(NemesIIS-Scan/1\.0|nemesiis-py)'
+$combined       = "(?i)((%23|#)(end)?if\b|%e2%80%a8|/\.\.\./|aspnet_webadmin|\([xs]\([^)]+\)\)|NemesIIS-Scan/1\.0|nemesiis-py)|$ipRegex"
 
 # ---------------- Preconditions ----------------
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole( [Security.Principal.WindowsBuiltInRole]::Administrator)$os = Get-CimInstance Win32_OperatingSystem
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+$os = Get-CimInstance Win32_OperatingSystem
 Write-Host "=== NemeSweep | IIS Dec-2026 CVE Check (CVE-2026-142748 & CVE-2026-105519) ==="
-Write-Host "Host: $env:COMPUTERNAME \vert{} OS:$($os.Caption) (Build$($os.BuildNumber)) \vert{} Run:$(Get-Date -Format 's') | Since: $($Since.ToString('yyyy-MM-dd'))"
+Write-Host "Host: $env:COMPUTERNAME | OS: $($os.Caption) (Build $($os.BuildNumber)) | Run: $(Get-Date -Format 's') | Since: $($Since.ToString('yyyy-MM-dd'))"
 
 if (-not $isAdmin) {
     Write-Host '[ERROR] Must run as Administrator / SYSTEM.' -ForegroundColor Red
@@ -101,35 +109,42 @@ if ($iisPresent) { Add-Finding 'INFO' 'IIS' 'W3SVC service present on this host'
 else             { Add-Finding 'INFO' 'IIS' 'W3SVC not found - IIS log/web root checks will be skipped' }
 
 # ---------------- Discover IIS log dirs and web roots ----------------
-$logDirs  = @([Environment]::ExpandEnvironmentVariables('\%SystemDrive\%\inetpub\logs\LogFiles'))$webRoots = @()
-$cfgPath  = Join-Path$env:windir 'System32\inetsrv\config\applicationHost.config'
+$logDirs  = @([Environment]::ExpandEnvironmentVariables('%SystemDrive%\inetpub\logs\LogFiles'))
+$webRoots = @()
+$cfgPath  = Join-Path $env:windir 'System32\inetsrv\config\applicationHost.config'
 if (Test-Path $cfgPath) {
     try {
-        [xml]$x = Get-Content$cfgPath -Raw
-        $sites =$x.configuration.'system.applicationHost'.sites
-        if ($sites.siteDefaults.logFile.directory) { $logDirs +=$sites.siteDefaults.logFile.directory }
-        foreach ($s in$sites.site) {
-            if ($s.logFile.directory) { $logDirs +=$s.logFile.directory }
-            foreach ($a in$s.application) {
-                foreach ($v in $a.virtualDirectory) { if ($v.physicalPath) { $webRoots +=$v.physicalPath } }
+        [xml]$x = Get-Content $cfgPath -Raw
+        $sites = $x.configuration.'system.applicationHost'.sites
+        if ($sites.siteDefaults.logFile.directory) { $logDirs += $sites.siteDefaults.logFile.directory }
+        foreach ($s in $sites.site) {
+            if ($s.logFile.directory) { $logDirs += $s.logFile.directory }
+            foreach ($a in $s.application) {
+                foreach ($v in $a.virtualDirectory) { if ($v.physicalPath) { $webRoots += $v.physicalPath } }
             }
         }
     } catch { Add-Finding 'WARN' 'IIS config' "Could not parse applicationHost.config: $($_.Exception.Message)" }
 }
-$logDirs  =$logDirs  | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) } \vert{} Sort-Object -Unique \vert{} Where-Object { Test-Path$_ }
-$webRoots =$webRoots | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) } \vert{} Sort-Object -Unique \vert{} Where-Object { Test-Path$_ }
+$logDirs  = $logDirs  | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) } | Sort-Object -Unique | Where-Object { Test-Path $_ }
+$webRoots = $webRoots | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) } | Sort-Object -Unique | Where-Object { Test-Path $_ }
 
 # ---------------- 1. IIS logs: CVE-2026-142748, CVE-2026-105519, UAs & Attacker IPs ----------------
-if ($iisPresent) {$logFiles = @()
-    foreach ($d in$logDirs) {
-        $logFiles += Get-ChildItem -Path$d -Recurse -Filter *.log -File | Where-Object { $_.LastWriteTime -ge$Since }
+if ($iisPresent) {
+    $logFiles = @()
+    foreach ($d in $logDirs) {
+        $logFiles += Get-ChildItem -Path $d -Recurse -Filter *.log -File | Where-Object { $_.LastWriteTime -ge $Since }
     }
-    if ($logFiles.Count -eq 0) { Add-Finding 'WARN' 'IIS logs' 'No IIS log files found since start date (logs missing or cleared?)' } else {$nemesHits  = New-Object System.Collections.Generic.List[object]
-        $bypassHits = New-Object System.Collections.Generic.List[object]$uaHits     = New-Object System.Collections.Generic.List[object]
-        $webadm     = New-Object System.Collections.Generic.List[object]$ipHits     = New-Object System.Collections.Generic.List[object]
+    if ($logFiles.Count -eq 0) {
+        Add-Finding 'WARN' 'IIS logs' 'No IIS log files found since start date (logs missing or cleared?)'
+    } else {
+        $nemesHits  = New-Object System.Collections.Generic.List[object]
+        $bypassHits = New-Object System.Collections.Generic.List[object]
+        $uaHits     = New-Object System.Collections.Generic.List[object]
+        $webadm     = New-Object System.Collections.Generic.List[object]
+        $ipHits     = New-Object System.Collections.Generic.List[object]
 
-        foreach ($f in$logFiles) {
-            $hdr = Select-String -Path$f.FullName -Pattern '^#Fields:' -List
+        foreach ($f in $logFiles) {
+            $hdr = Select-String -Path $f.FullName -Pattern '^#Fields:' -List
             $fields = @()
             if ($hdr) { $fields = ($hdr.Line -replace '^#Fields:\s*', '').Trim() -split '\s+' }
             $iStatus = [array]::IndexOf($fields, 'sc-status')
@@ -137,29 +152,35 @@ if ($iisPresent) {$logFiles = @()
             $iDate   = [array]::IndexOf($fields, 'date')
             $iTime   = [array]::IndexOf($fields, 'time')
 
-            $hits = Select-String -Path $f.FullName -Pattern$combined
-            foreach ($m in$hits) {
-                $line =$m.Line
+            $hits = Select-String -Path $f.FullName -Pattern $combined
+            foreach ($m in $hits) {
+                $line = $m.Line
                 if ($line.StartsWith('#')) { continue }
-                $p = $line -split ' '$date = if ($iDate -ge 0 -and$p.Count -gt $iDate) {$p[$iDate] } else { '' }$time = if ($iTime -ge 0 -and$p.Count -gt $iTime) {$p[$iTime] } else { '' }$dt = [datetime]::MinValue
-                if ($date -and [datetime]::TryParse($date, [ref]$dt) -and $dt -lt$Since.Date) { continue }
-                $status = if ($iStatus -ge 0 -and $p.Count -gt$iStatus) { $p[$iStatus] } else { '?' }
-                $cip    = if ($iIp -ge 0 -and $p.Count -gt$iIp) { $p[$iIp] } else { '?' }
-                $o = [pscustomobject]@{ When = "$date $time"; Status = $status; Ip = $cip; File =$f.Name }
+                $p = $line -split ' '
+                $date = if ($iDate -ge 0 -and $p.Count -gt $iDate) { $p[$iDate] } else { '' }
+                $time = if ($iTime -ge 0 -and $p.Count -gt $iTime) { $p[$iTime] } else { '' }
+                $dt = [datetime]::MinValue
+                if ($date -and [datetime]::TryParse($date, [ref]$dt) -and $dt -lt $Since.Date) { continue }
+                $status = if ($iStatus -ge 0 -and $p.Count -gt $iStatus) { $p[$iStatus] } else { '?' }
+                $cip    = if ($iIp -ge 0 -and $p.Count -gt $iIp) { $p[$iIp] } else { '?' }
+                $o = [pscustomobject]@{ When = "$date $time"; Status = $status; Ip = $cip; File = $f.Name }
 
-                if ($line -match$nemesRegex)       { $nemesHits.Add($o) }
-                if ($line -match$bypassRegex)      { $bypassHits.Add($o) }
-                if ($line -match$badUaRegex)       { $uaHits.Add($o) }
+                if ($line -match $nemesRegex)       { $nemesHits.Add($o) }
+                if ($line -match $bypassRegex)      { $bypassHits.Add($o) }
+                if ($line -match $badUaRegex)       { $uaHits.Add($o) }
                 if ($line -match 'aspnet_webadmin') { $webadm.Add($o) }
-                foreach ($im in [regex]::Matches($line,$ipRegex)) {
-                    $ipHits.Add([pscustomobject]@{ BadIp =$im.Value; When = "$date$time"; Status = $status; File =$f.Name })
+                foreach ($im in [regex]::Matches($line, $ipRegex)) {
+                    $ipHits.Add([pscustomobject]@{ BadIp = $im.Value; When = "$date $time"; Status = $status; File = $f.Name })
                 }
             }
         }
         Add-Finding 'INFO' 'IIS logs' ("Scanned {0} log file(s). Timestamps are UTC (Israel = UTC+2)" -f $logFiles.Count)
 
         if ($nemesHits.Count -gt 0) {
-            $ok = @($nemesHits | Where-Object { $_.Status -eq '200' })$when = $nemesHits \vert{} Sort-Object When$ips = ($nemesHits \vert{} Select-Object -ExpandProperty Ip -Unique \vert{} Select-Object -First 20) -join ', '$detail = "{0} NemesIIS pattern request(s); {1} returned 200. First: {2} UTC, last: {3} UTC. IPs: {4}" -f `
+            $ok = @($nemesHits | Where-Object { $_.Status -eq '200' })
+            $when = $nemesHits | Sort-Object When
+            $ips = ($nemesHits | Select-Object -ExpandProperty Ip -Unique | Select-Object -First 20) -join ', '
+            $detail = "{0} NemesIIS pattern request(s); {1} returned 200. First: {2} UTC, last: {3} UTC. IPs: {4}" -f `
                 $nemesHits.Count, $ok.Count, $when[0].When, $when[-1].When, $ips
             if ($ok.Count -gt 0) { Add-Finding 'COMPROMISED' 'CVE-2026-142748 logs' $detail }
             else                 { Add-Finding 'SUSPICIOUS' 'CVE-2026-142748 logs' ($detail + ' (no 200 seen - attempts only)') }
@@ -189,7 +210,7 @@ if ($iisPresent) {$logFiles = @()
                 $webadm.Count, (($webadm | Select-Object -ExpandProperty Status -Unique) -join ','))
         }
         if ($ipHits.Count -gt 0) {
-            $grp =$ipHits | Group-Object BadIp | ForEach-Object { "{0} x{1}" -f $_.Name, $_.Count }
+            $grp = $ipHits | Group-Object BadIp | ForEach-Object { "{0} x{1}" -f $_.Name, $_.Count }
             Add-Finding 'SUSPICIOUS' 'Attacker IPs in IIS logs' ("Known attacker IPs/ranges seen: " + ($grp -join '; '))
         } else {
             Add-Finding 'OK' 'Attacker IPs in IIS logs' 'No known attacker IPs or 194.60.201.0/24 found'
@@ -198,12 +219,12 @@ if ($iisPresent) {$logFiles = @()
 
     # ---------------- 1b. CVE-2026-105519 Exposure (Forms Auth in web.config) ----------------
     $formsApps = @()
-    foreach ($w in$webRoots) {
-        $wc = Join-Path$w 'web.config'
+    foreach ($w in $webRoots) {
+        $wc = Join-Path $w 'web.config'
         if (Test-Path $wc) {
-            $raw = Get-Content$wc -Raw
+            $raw = Get-Content $wc -Raw
             if ($raw -match '(?i)<authentication[^>]+mode\s*=\s*["'']Forms["'']') {
-                $formsApps +=$wc
+                $formsApps += $wc
             }
         }
     }
@@ -221,10 +242,11 @@ else                     { Add-Finding 'OK' 'Local user' 'No local user "nmsadm"
 
 $ev = Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4720; StartTime = $Since }
 if ($ev) {
-    foreach ($e in $ev) {$d = @{}
-        ([xml]$e.ToXml()).Event.EventData.Data \vert{} ForEach-Object {$d[$_.Name] =$_.'#text' }
-        $txt = "account '{0}' created by '{1}' at {2}" -f $d['TargetUserName'], $d['SubjectUserName'],$e.TimeCreated.ToString('s')
-        if ($d['TargetUserName'] -eq 'nmsadm' -or ($d['TargetUserName'] -notmatch '\$$' -and $d['SubjectUserName'] -match '^(IIS APPPOOL\vert{}DefaultAppPool)\vert{}\$$')) {
+    foreach ($e in $ev) {
+        $d = @{}
+        ([xml]$e.ToXml()).Event.EventData.Data | ForEach-Object { $d[$_.Name] = $_.'#text' }
+        $txt = "account '{0}' created by '{1}' at {2}" -f $d['TargetUserName'], $d['SubjectUserName'], $e.TimeCreated.ToString('s')
+        if ($d['TargetUserName'] -eq 'nmsadm' -or ($d['TargetUserName'] -notmatch '\$$' -and $d['SubjectUserName'] -match '^(IIS APPPOOL|DefaultAppPool)|\$$')) {
             Add-Finding 'COMPROMISED' 'Event 4720' $txt
         } else {
             Add-Finding 'INFO' 'Event 4720' ($txt + ' - verify legitimate')
@@ -235,18 +257,18 @@ if ($ev) {
 }
 
 # ---------------- 3. Firewall rules ----------------
-$nmsRules = Get-NetFirewallRule | Where-Object { $_.DisplayName -like 'Nms*' -or$_.Name -like 'Nms*' }
+$nmsRules = Get-NetFirewallRule | Where-Object { $_.DisplayName -like 'Nms*' -or $_.Name -like 'Nms*' }
 if ($nmsRules) {
-    foreach ($r in$nmsRules) { Add-Finding 'COMPROMISED' 'Firewall rule' ("Rule '{0}' (enabled={1}, dir={2}, action={3})" -f $r.DisplayName, $r.Enabled, $r.Direction, $r.Action) }
+    foreach ($r in $nmsRules) { Add-Finding 'COMPROMISED' 'Firewall rule' ("Rule '{0}' (enabled={1}, dir={2}, action={3})" -f $r.DisplayName, $r.Enabled, $r.Direction, $r.Action) }
 } else {
     Add-Finding 'OK' 'Firewall rule' 'No Nms* firewall rules'
 }
 $exposed = @()
 foreach ($pf in (Get-NetFirewallPortFilter -Protocol TCP | Where-Object { (@($_.LocalPort) -contains '5985') -or (@($_.LocalPort) -contains '3389') })) {
-    $r =$pf | Get-NetFirewallRule
-    if ($r -and$r.Enabled -eq 'True' -and $r.Direction -eq 'Inbound' -and$r.Action -eq 'Allow') {
-        $af =$r | Get-NetFirewallAddressFilter
-        if (@($af.RemoteAddress) -contains 'Any') {$exposed += ("{0} (port {1})" -f $r.DisplayName, (@($pf.LocalPort) -join ',')) }
+    $r = $pf | Get-NetFirewallRule
+    if ($r -and $r.Enabled -eq 'True' -and $r.Direction -eq 'Inbound' -and $r.Action -eq 'Allow') {
+        $af = $r | Get-NetFirewallAddressFilter
+        if (@($af.RemoteAddress) -contains 'Any') { $exposed += ("{0} (port {1})" -f $r.DisplayName, (@($pf.LocalPort) -join ',')) }
     }
 }
 if ($exposed.Count -gt 0) {
@@ -259,19 +281,19 @@ if ($lat -eq 1) { Add-Finding 'SUSPICIOUS' 'Registry' 'LocalAccountTokenFilterPo
 else            { Add-Finding 'OK' 'Registry' 'LocalAccountTokenFilterPolicy not set to 1' }
 
 # ---------------- 5. Dropped files + hashes + new web scripts + .sorry ransomware ----------------
-$tempDir = Join-Path$env:windir 'Temp'
-$found = @(Get-ChildItem -Path$tempDir -Recurse -Force -File | Where-Object {
-    $_.Name -like 'nms*.txt' -or$_.Name -ieq 'nms_stage.exe' -or $_.Name -ceq 'o' -or$_.Name -ceq 'e'
+$tempDir = Join-Path $env:windir 'Temp'
+$found = @(Get-ChildItem -Path $tempDir -Recurse -Force -File | Where-Object {
+    $_.Name -like 'nms*.txt' -or $_.Name -ieq 'nms_stage.exe' -or $_.Name -ceq 'o' -or $_.Name -ceq 'e'
 })
 if ($found.Count -gt 0) {
-    foreach ($f in$found) { Add-Finding 'COMPROMISED' 'Dropped file' ("{0} (created {1})" -f $f.FullName, $f.CreationTime.ToString('s')) }
+    foreach ($f in $found) { Add-Finding 'COMPROMISED' 'Dropped file' ("{0} (created {1})" -f $f.FullName, $f.CreationTime.ToString('s')) }
 } else {
     Add-Finding 'OK' 'Dropped file' 'No nms*.txt / nms_stage.exe / o / e in Windows\Temp'
 }
 
 $sorryFiles = @()
-foreach ($p in (@($tempDir) +$webRoots)) {
-    $sorryFiles += Get-ChildItem -Path$p -Recurse -Force -File -Filter '*.sorry' | Where-Object { $_.LastWriteTime -ge$Since } | Select-Object -First 20
+foreach ($p in (@($tempDir) + $webRoots)) {
+    $sorryFiles += Get-ChildItem -Path $p -Recurse -Force -File -Filter '*.sorry' | Where-Object { $_.LastWriteTime -ge $Since } | Select-Object -First 20
 }
 if ($sorryFiles.Count -gt 0) {
     Add-Finding 'COMPROMISED' 'Ransomware (.sorry)' ("Found {0}+ .sorry file(s), e.g.: {1}" -f $sorryFiles.Count, $sorryFiles[0].FullName)
@@ -280,4 +302,155 @@ if ($sorryFiles.Count -gt 0) {
 }
 
 $hashCandidates = @()
-$hashCandidates += Get-ChildItem -Path$tempDir -
+$hashCandidates += Get-ChildItem -Path $tempDir -Recurse -Force -File | Where-Object { $_.Length -lt 100MB } | Select-Object -First 3000
+foreach ($w in $webRoots) {
+    $hashCandidates += Get-ChildItem -Path $w -Recurse -File -Include *.aspx,*.ashx,*.asmx,*.asp,*.exe,*.dll |
+        Where-Object { $_.CreationTime -ge $Since -or $_.LastWriteTime -ge $Since } | Select-Object -First 3000
+}
+$hashHit = $false
+foreach ($f in ($hashCandidates | Sort-Object FullName -Unique)) {
+    $h = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash
+    if ($h -and ($BadHashes -contains $h.ToLower())) {
+        $hashHit = $true
+        Add-Finding 'COMPROMISED' 'SHA256 match' ("{0} matches malicious hash {1}" -f $f.FullName, $h.ToLower())
+    }
+}
+if (-not $hashHit) { Add-Finding 'OK' 'SHA256 match' ("Hashed {0} file(s) - no known malicious hash" -f $hashCandidates.Count) }
+
+foreach ($w in $webRoots) {
+    Get-ChildItem -Path $w -Recurse -File -Include *.aspx,*.ashx,*.asmx,*.asp |
+        Where-Object { $_.CreationTime -ge $Since } | Select-Object -First 50 | ForEach-Object {
+            Add-Finding 'WARN' 'New web script' ("{0} created {1} - verify deployment" -f $_.FullName, $_.CreationTime.ToString('s'))
+        }
+}
+
+# ---------------- 6. Defender detections ----------------
+$defHit = $false
+if (Get-Command Get-MpThreatDetection -ErrorAction SilentlyContinue) {
+    $names = @{}
+    Get-MpThreat | ForEach-Object { $names[[string]$_.ThreatID] = $_.ThreatName }
+    $det = Get-MpThreatDetection | Where-Object { $_.InitialDetectionTime -ge $Since }
+    foreach ($d in $det) {
+        $n = $names[[string]$d.ThreatID]
+        if ($n -match $DefenderNames) {
+            $defHit = $true
+            Add-Finding 'COMPROMISED' 'Defender detection' ("{0} at {1}" -f $n, $d.InitialDetectionTime.ToString('s'))
+        }
+    }
+}
+$defEv = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116,1117; StartTime = $Since } |
+    Where-Object { $_.Message -match $DefenderNames }
+foreach ($e in ($defEv | Select-Object -First 20)) {
+    $defHit = $true
+    $nm = [regex]::Match($e.Message, "(?i)(Exploit:\S*(IISNemes|IISMemLeak|IISLeak)\S*|Trojan:\S*(AsyncRat|SuspWebShellz)\S*)").Value
+    Add-Finding 'COMPROMISED' 'Defender event' ("Event {0} at {1}: {2}" -f $e.Id, $e.TimeCreated.ToString('s'), $nm)
+}
+if (-not $defHit) { Add-Finding 'OK' 'Defender' 'No IISNemes / IISMemLeak / IISLeak / AsyncRat / SuspWebShellz detections found' }
+
+# ---------------- 7. w3wp.exe crashes (CVE-2026-105519 side-effect) ----------------
+if ($iisPresent) {
+    $crashes = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = $Since } |
+        Where-Object { $_.Message -match 'w3wp\.exe' })
+    if ($crashes.Count -gt 0) {
+        Add-Finding 'WARN' 'w3wp.exe crashes' ("{0} w3wp.exe crash event(s) since {1} (can indicate CVE-2026-105519 probes)" -f $crashes.Count, $Since.ToString('yyyy-MM-dd'))
+    } else {
+        Add-Finding 'OK' 'w3wp.exe crashes' 'No w3wp.exe crash events (Event 1000) since start date'
+    }
+}
+
+# ---------------- 8. Active connections to attacker IPs / 194.60.201.0/24 ----------------
+$conn = Get-NetTCPConnection | Where-Object { ($BadIPs -contains $_.RemoteAddress) -or ($_.RemoteAddress -like '194.60.201.*') }
+if ($conn) {
+    foreach ($c in $conn) { Add-Finding 'SUSPICIOUS' 'Active connection' ("{0}:{1} state={2} pid={3}" -f $c.RemoteAddress, $c.RemotePort, $c.State, $c.OwningProcess) }
+} else {
+    Add-Finding 'OK' 'Active connection' 'No current TCP connections to known attacker IPs or 194.60.201.0/24'
+}
+
+# ---------------- 9. Patch status (BOTH CVEs) & Reboot check ----------------
+if ($iisPresent) {
+    $build = [int]$os.BuildNumber
+    $allHotfixes = Get-HotFix
+
+    # Check CVE-2026-142748 (.NET Dec 8)
+    if ($DotNetPatchKBs.ContainsKey($build)) {
+        $instDotNet = @($allHotfixes | Where-Object { $DotNetPatchKBs[$build] -contains $_.HotFixID })
+        if ($instDotNet.Count -gt 0) {
+            Add-Finding 'OK' 'Patch CVE-2026-142748' ("Installed: " + (($instDotNet.HotFixID) -join ', '))
+        } else {
+            Add-Finding 'WARN' 'Patch CVE-2026-142748' ("Missing .NET fix ({0}) for build {1} - VULNERABLE to NemesIIS" -f ($DotNetPatchKBs[$build] -join '/'), $build)
+        }
+    } else {
+        Add-Finding 'INFO' 'Patch CVE-2026-142748' "OS build $build not in KB table - verify manually"
+    }
+
+    # Check CVE-2026-105519 (OOB Windows Dec 10)
+    if ($OobIisPatchKBs.ContainsKey($build)) {
+        $instOob = @($allHotfixes | Where-Object { $OobIisPatchKBs[$build] -contains $_.HotFixID })
+        if ($instOob.Count -gt 0) {
+            Add-Finding 'OK' 'Patch CVE-2026-105519' ("Installed: " + (($instOob.HotFixID) -join ', '))
+        } else {
+            Add-Finding 'WARN' 'Patch CVE-2026-105519' ("Missing OOB IIS fix ({0}) for build {1} - VULNERABLE to CVE-2026-105519" -f ($OobIisPatchKBs[$build] -join '/'), $build)
+        }
+    } else {
+        Add-Finding 'INFO' 'Patch CVE-2026-105519' "OS build $build not in KB table - verify manually"
+    }
+
+    if ((Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
+        (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')) {
+        Add-Finding 'WARN' 'Reboot' 'Reboot pending - security updates are NOT active until full server restart'
+    } else {
+        Add-Finding 'OK' 'Reboot' ("No reboot pending (LastBoot: {0})" -f $os.LastBootUpTime.ToString('s'))
+    }
+}
+
+# ---------------- Verdict ----------------
+$cCnt = @($script:Findings | Where-Object { $_.Severity -eq 'COMPROMISED' }).Count
+$sCnt = @($script:Findings | Where-Object { $_.Severity -eq 'SUSPICIOUS' }).Count
+$wCnt = @($script:Findings | Where-Object { $_.Severity -eq 'WARN' }).Count
+
+Write-Host ''
+if ($cCnt -gt 0) {
+    $verdictLine = "VERDICT: LIKELY COMPROMISED ($cCnt strong, $sCnt suspicious, $wCnt warnings) - preserve evidence first, then isolate, clean & rotate machineKey/passwords."
+    Write-Host $verdictLine -ForegroundColor Red
+    $code = 2
+} elseif ($sCnt -gt 0) {
+    $verdictLine = "VERDICT: SUSPICIOUS ($sCnt suspicious, $wCnt warnings) - investigate manually."
+    Write-Host $verdictLine -ForegroundColor Yellow
+    $code = 1
+} else {
+    $verdictLine = "VERDICT: no indicators found ($wCnt warnings). Verify both patches + reboot, and rotate machineKey if ever exposed."
+    Write-Host $verdictLine -ForegroundColor Green
+    $code = 0
+}
+
+# ---------------- Save TXT report to current user's Desktop ----------------
+$desktop = [Environment]::GetFolderPath('Desktop')
+if (-not $desktop) { $desktop = Join-Path $env:USERPROFILE 'Desktop' }
+
+$stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+$txtReport = Join-Path $desktop ("NemeSweep_{0}_{1}.txt" -f $env:COMPUTERNAME, $stamp)
+
+$reportLines = @(
+    "=== NemeSweep | IIS Dec-2026 CVE Check (CVE-2026-142748 & CVE-2026-105519) ==="
+    "Host: $env:COMPUTERNAME | OS: $($os.Caption) (Build $($os.BuildNumber))"
+    "Run:  $(Get-Date -Format 's') | Since: $($Since.ToString('yyyy-MM-dd'))"
+    ""
+)
+foreach ($f in $script:Findings) {
+    $reportLines += ("[{0}] {1}: {2}" -f $f.Severity, $f.Check, $f.Detail)
+}
+$reportLines += ""
+$reportLines += $verdictLine
+
+try {
+    if (-not (Test-Path $desktop)) { New-Item -Path $desktop -ItemType Directory -Force | Out-Null }
+    $reportLines | Set-Content -Path $txtReport -Encoding UTF8
+    Write-Host "Report saved to: $txtReport" -ForegroundColor Cyan
+} catch {
+    Write-Host "[WARN] Could not save report to $txtReport : $($_.Exception.Message)" -ForegroundColor Yellow
+}
+
+if ($ReportPath) {
+    try { $script:Findings | ConvertTo-Json -Depth 3 | Set-Content -Path $ReportPath -Encoding UTF8 } catch {}
+}
+exit $code
