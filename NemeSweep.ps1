@@ -5,21 +5,22 @@
 
 .DESCRIPTION
     Checks:
-      1. IIS logs for CVE-2026-142748 (#If, aspnet_webadmin, Unicode line sep, /.../),
-         CVE-2026-105519 (cookieless session + path traversal / desync),
-         known attacker IPs + 194.60.201.0/24 range + scanner User-Agents (NemesIIS-Scan/1.0, nemesiis-py).
-      2. web.config exposure check for ASP.NET Forms Authentication (CVE-2026-105519).
-      3. Local user nmsadm + Security Event 4720.
-      4. Nms* firewall rules + WinRM/RDP exposure.
-      5. LocalAccountTokenFilterPolicy registry value.
-      6. Dropped files in Windows\Temp + SHA256 hashes + new web scripts + .sorry ransomware files.
+      1. IIS logs (UTF-8) for CVE-2026-142748 (#If, %E2%80%A8/A9, decoded U+2028/U+2029 & curly quotes, /.../),
+         CVE-2026-105519 (cookieless session + path traversal / desync), scanner UAs, and known attacker IPs
+         (local incident report + watchTowr Labs IOCs).
+      2. ASP.NET build artifacts (*.compiled) in Temporary ASP.NET Files for injected U+2028/U+2029 virtualPath.
+      3. web.config exposure check for ASP.NET Forms Authentication (CVE-2026-105519).
+      4. Local user nmsadm + Security Event 4720 + Security Event 4688 (w3wp.exe child processes).
+      5. Nms* firewall rules + WinRM/RDP exposure + LocalAccountTokenFilterPolicy registry value.
+      6. Dropped files (nms*, poc_nemesiis_rce.txt, o_yavah0.txt, C:\ProgramData\b\p.ps1, 1hu1.exe, w.exe/wx.exe/xm.log, .sorry)
+         + SHA256 hashes (Priority + watchTowr Labs) + new web scripts.
       7. Defender detections (IISNemes, AsyncRat, SuspWebShellz, IISMemLeak, IISLeak).
       8. w3wp.exe crash events (Application 1000).
-      9. Active TCP connections to known attacker IPs / 194.60.201.0/24.
+      9. Active TCP connections to known attacker IPs & C2 servers.
      10. Patch status for BOTH CVEs (Server 2016/2019/2022/2025) + pending reboot.
      11. Automatically saves a TXT report to the running user's Desktop.
 
-    Makes NO changes to the system. Output is plain ASCII English.
+    Makes NO changes to the system. Pure ASCII source (safe for copy/paste & RDP).
     Exit codes: 0 = no indicators, 1 = suspicious, 2 = compromised indicators found, 3 = not admin.
 
 .EXAMPLE
@@ -51,10 +52,21 @@ function Add-Finding {
 
 # ---------------- IOC & Patch Data ----------------
 $BadIPs = @(
+    # Local incident report (Priority)
     '104.168.114.154','107.189.10.95','23.94.139.112','43.92.123.8','142.202.189.81','157.254.222.237',
     '2.26.145.136','103.36.121.196','103.47.145.180','51.146.240.30','176.65.149.139','103.190.178.65',
     '68.183.213.199','154.40.43.73','46.101.104.156','51.158.203.95','189.24.5.165','51.84.148.170',
-    '217.9.250.102','130.12.182.25','45.12.53.205'
+    '217.9.250.102','130.12.182.25','45.12.53.205',
+    # watchTowr Labs - Malware Payload / C2 Hosts
+    '194.60.201.40','2.57.122.129',
+    # watchTowr Labs - Source IPs
+    '187.15.134.252','68.164.5.119','27.130.115.161','77.216.191.205','74.208.24.179',
+    '134.209.196.5','134.209.214.41','137.184.195.44','138.197.154.169','143.110.248.102',
+    '159.65.90.60','159.223.33.120','162.243.114.228','178.62.196.82','178.128.46.165','64.227.158.5',
+    '143.198.48.159','143.198.150.210','146.190.35.59','64.23.190.1','147.182.206.187',
+    '185.220.100.242','185.220.100.244','185.220.101.130','185.220.101.184',
+    '192.42.116.17','192.42.116.49','192.42.116.52','192.42.116.94','192.42.116.98',
+    '178.20.55.16','203.55.81.2','162.33.179.204','89.117.1.18','42.200.172.254','172.86.84.235'
 )
 
 if ($ExtraIpsFile -and (Test-Path $ExtraIpsFile)) {
@@ -63,8 +75,15 @@ if ($ExtraIpsFile -and (Test-Path $ExtraIpsFile)) {
 }
 
 $BadHashes = @(
+    # Local incident report
     'd7a626dcd4a3ccfc0ab8ed4823d734731ed0578663b25130f65c50d9af6bdddc',
-    '87a1fc265bc2a5c3ce607f988853c93adf5ebf70624fc7ffba38d0445db8aaa9'
+    '87a1fc265bc2a5c3ce607f988853c93adf5ebf70624fc7ffba38d0445db8aaa9',
+    # watchTowr Labs (1hu1.exe, Online.dll, inst178490.hta, p.ps1, w.exe/wx.exe)
+    '62521ed82230a0ea3b995bd11719521e5bf17abb70f67a94d01fb638ab79ed45',
+    '581a0c3368a327af66becd559c2741d7ef92e9c52ace9526b8f2bc8867e9cb7d',
+    '43acb92c5b662f95037a3fa7cfe5fb321c4907364e120b6e13e2ed42c024bd21',
+    'b4997b6a00218a8294a8e43de523380abcf70da14fe68ea6ee3ff9935fab92fe',
+    'd2fcf28897ddc2137141d838b734664ff7592e03fcd467a433a51cb4976b4fb1'
 )
 
 # Dec 8, 2026 .NET Framework updates (CVE-2026-142748 / NemesIIS)
@@ -85,12 +104,16 @@ $OobIisPatchKBs = @{
 
 $DefenderNames = 'IISNemes|AsyncRat|SuspWebShellz|IISMemLeak|IISLeak'
 
-$badIpPatterns  = @($BadIPs | ForEach-Object { [regex]::Escape($_) }) + @('194\.60\.201\.\d{1,3}')
-$ipRegex        = '(?<![\d.])(' + ($badIpPatterns -join '|') + ')(?![\d.])'
-$nemesRegex     = '(?i)((%23|#)(end)?if\b|%e2%80%a8|/\.\.\./)'
-$bypassRegex    = '(?i)\([xs]\([^)]+\)\)[^\s]*(\.\.\?|\\|\.\.%5c|%5c\.\.)'
-$badUaRegex     = '(?i)(NemesIIS-Scan/1\.0|nemesiis-py)'
-$combined       = "(?i)((%23|#)(end)?if\b|%e2%80%a8|/\.\.\./|aspnet_webadmin|\([xs]\([^)]+\)\)|NemesIIS-Scan/1\.0|nemesiis-py)|$ipRegex"
+# Build Unicode character classes safely in pure ASCII
+$uQuote = "[$([char]0x201C)$([char]0x201D)$([char]0xFF02)]"
+$uSep   = "[$([char]0x2028)$([char]0x2029)]"
+
+$badIpPatterns = @($BadIPs | ForEach-Object { [regex]::Escape($_) }) + @('194\.60\.201\.\d{1,3}')
+$ipRegex       = '(?<![\d.])(' + ($badIpPatterns -join '|') + ')(?![\d.])'
+$nemesRegex    = "(?i)((%23|#)(end)?if\b|%e2%80%a[89]|/\.\.\./|$uQuote[^ ]{0,24},[^ ]{1,24}\)[^ ]{0,24}$uSep|$uSep)"
+$bypassRegex   = '(?i)\([xs]\([^)]+\)\)[^\s]*(\.\.\?|\\|\.\.%5c|%5c\.\.)'
+$badUaRegex    = '(?i)(NemesIIS-Scan/1\.0|nemesiis-py)'
+$combined      = "(?i)((%23|#)(end)?if\b|%e2%80%a[89]|/\.\.\./|aspnet_webadmin|\([xs]\([^)]+\)\)|NemesIIS-Scan/1\.0|nemesiis-py|$uSep)|$ipRegex"
 
 # ---------------- Preconditions ----------------
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
@@ -152,7 +175,7 @@ if ($iisPresent) {
             $iDate   = [array]::IndexOf($fields, 'date')
             $iTime   = [array]::IndexOf($fields, 'time')
 
-            $hits = Select-String -Path $f.FullName -Pattern $combined
+            $hits = Select-String -Path $f.FullName -Encoding UTF8 -Pattern $combined
             foreach ($m in $hits) {
                 $line = $m.Line
                 if ($line.StartsWith('#')) { continue }
@@ -174,7 +197,7 @@ if ($iisPresent) {
                 }
             }
         }
-        Add-Finding 'INFO' 'IIS logs' ("Scanned {0} log file(s). Timestamps are UTC (Israel = UTC+2)" -f $logFiles.Count)
+        Add-Finding 'INFO' 'IIS logs' ("Scanned {0} log file(s) in UTF-8. Timestamps are UTC (Israel = UTC+2)" -f $logFiles.Count)
 
         if ($nemesHits.Count -gt 0) {
             $ok = @($nemesHits | Where-Object { $_.Status -eq '200' })
@@ -185,7 +208,7 @@ if ($iisPresent) {
             if ($ok.Count -gt 0) { Add-Finding 'COMPROMISED' 'CVE-2026-142748 logs' $detail }
             else                 { Add-Finding 'SUSPICIOUS' 'CVE-2026-142748 logs' ($detail + ' (no 200 seen - attempts only)') }
         } else {
-            Add-Finding 'OK' 'CVE-2026-142748 logs' 'No NemesIIS exploit patterns (#If / %E2%80%A8 / /.../) found'
+            Add-Finding 'OK' 'CVE-2026-142748 logs' 'No NemesIIS exploit patterns (#If / U+2028 / U+2029 / /.../) found'
         }
 
         if ($bypassHits.Count -gt 0) {
@@ -213,11 +236,32 @@ if ($iisPresent) {
             $grp = $ipHits | Group-Object BadIp | ForEach-Object { "{0} x{1}" -f $_.Name, $_.Count }
             Add-Finding 'SUSPICIOUS' 'Attacker IPs in IIS logs' ("Known attacker IPs/ranges seen: " + ($grp -join '; '))
         } else {
-            Add-Finding 'OK' 'Attacker IPs in IIS logs' 'No known attacker IPs or 194.60.201.0/24 found'
+            Add-Finding 'OK' 'Attacker IPs in IIS logs' 'No known attacker IPs (Priority + watchTowr) found'
         }
     }
 
-    # ---------------- 1b. CVE-2026-105519 Exposure (Forms Auth in web.config) ----------------
+    # ---------------- 1b. ASP.NET .compiled build artifacts (watchTowr forensic check) ----------------
+    $aspTempRoots = @(
+        "$env:windir\Microsoft.NET\Framework\v4.0.30319\Temporary ASP.NET Files",
+        "$env:windir\Microsoft.NET\Framework64\v4.0.30319\Temporary ASP.NET Files",
+        "$env:windir\Microsoft.NET\Framework\v2.0.50727\Temporary ASP.NET Files",
+        "$env:windir\Microsoft.NET\Framework64\v2.0.50727\Temporary ASP.NET Files"
+    ) | Where-Object { Test-Path $_ }
+
+    $compiledHits = @()
+    foreach ($r in $aspTempRoots) {
+        $compiledHits += Get-ChildItem -LiteralPath $r -Recurse -Force -Filter '*.compiled' -File |
+            Select-String -Encoding UTF8 -List -Pattern "virtualPath=`"[^`"]*$uSep"
+    }
+    if ($compiledHits.Count -gt 0) {
+        foreach ($ch in ($compiledHits | Select-Object -First 20)) {
+            Add-Finding 'COMPROMISED' 'ASP.NET .compiled artifact' ("Injected U+2028/U+2029 virtualPath in: " + $ch.Path)
+        }
+    } else {
+        Add-Finding 'OK' 'ASP.NET .compiled artifact' 'No malicious U+2028/U+2029 .compiled build records found'
+    }
+
+    # ---------------- 1c. CVE-2026-105519 Exposure (Forms Auth in web.config) ----------------
     $formsApps = @()
     foreach ($w in $webRoots) {
         $wc = Join-Path $w 'web.config'
@@ -235,7 +279,7 @@ if ($iisPresent) {
     }
 }
 
-# ---------------- 2. Local user nmsadm + event 4720 ----------------
+# ---------------- 2. Local user nmsadm + Event 4720 + Event 4688 (w3wp child procs) ----------------
 $null = & net user nmsadm 2>&1
 if ($LASTEXITCODE -eq 0) { Add-Finding 'COMPROMISED' 'Local user' 'Local user "nmsadm" exists' }
 else                     { Add-Finding 'OK' 'Local user' 'No local user "nmsadm"' }
@@ -254,6 +298,23 @@ if ($ev) {
     }
 } else {
     Add-Finding 'OK' 'Event 4720' 'No user-creation events since start date'
+}
+
+if ($iisPresent) {
+    $ev4688 = Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688; StartTime = $Since }
+    $suspChildren = New-Object System.Collections.Generic.List[string]
+    foreach ($e in $ev4688) {
+        $d = @{}
+        ([xml]$e.ToXml()).Event.EventData.Data | ForEach-Object { $d[$_.Name] = $_.'#text' }
+        if ($d['ParentProcessName'] -like '*\w3wp.exe' -and $d['NewProcessName'] -match '(?i)\\(cmd|powershell|pwsh|whoami|mshta|certutil|vbc)\.exe$') {
+            $suspChildren.Add(("{0} spawned {1} at {2}" -f $d['SubjectUserName'], (Split-Path $d['NewProcessName'] -Leaf), $e.TimeCreated.ToString('s')))
+        }
+    }
+    if ($suspChildren.Count -gt 0) {
+        Add-Finding 'SUSPICIOUS' 'Event 4688 (w3wp child)' ("{0} suspicious child process(es): {1}" -f $suspChildren.Count, (($suspChildren | Select-Object -First 10) -join '; '))
+    } else {
+        Add-Finding 'OK' 'Event 4688 (w3wp child)' 'No suspicious w3wp.exe child processes in Security log (requires 4688 auditing)'
+    }
 }
 
 # ---------------- 3. Firewall rules ----------------
@@ -281,14 +342,29 @@ if ($lat -eq 1) { Add-Finding 'SUSPICIOUS' 'Registry' 'LocalAccountTokenFilterPo
 else            { Add-Finding 'OK' 'Registry' 'LocalAccountTokenFilterPolicy not set to 1' }
 
 # ---------------- 5. Dropped files + hashes + new web scripts + .sorry ransomware ----------------
-$tempDir = Join-Path $env:windir 'Temp'
-$found = @(Get-ChildItem -Path $tempDir -Recurse -Force -File | Where-Object {
-    $_.Name -like 'nms*.txt' -or $_.Name -ieq 'nms_stage.exe' -or $_.Name -ceq 'o' -or $_.Name -ceq 'e'
-})
+$tempDir    = Join-Path $env:windir 'Temp'
+$inetsrvDir = Join-Path $env:windir 'System32\inetsrv'
+$pdPoller   = 'C:\ProgramData\b\p.ps1'
+
+$found = @()
+if (Test-Path $pdPoller) { $found += Get-Item $pdPoller -Force }
+$found += Get-ChildItem -Path $tempDir -Recurse -Force -File | Where-Object {
+    $_.Name -like 'nms*.txt' -or $_.Name -ieq 'nms_stage.exe' -or $_.Name -ceq 'o' -or $_.Name -ceq 'e' -or
+    $_.Name -ieq 'poc_nemesiis_rce.txt' -or $_.Name -ieq 'o_yavah0.txt' -or
+    $_.Name -ieq '1hu1.exe' -or $_.Name -ieq 'inst178490.hta' -or
+    $_.Name -ieq 'w.exe' -or $_.Name -ieq 'wx.exe' -or $_.Name -ieq 'xm.log'
+}
+foreach ($dir in (@($inetsrvDir, 'C:\ProgramData\b') + $webRoots | Where-Object { Test-Path $_ })) {
+    $found += Get-ChildItem -Path $dir -Force -File | Where-Object {
+        $_.Name -ieq '1hu1.exe' -or $_.Name -ieq 'w.exe' -or $_.Name -ieq 'wx.exe' -or $_.Name -ieq 'xm.log'
+    }
+}
 if ($found.Count -gt 0) {
-    foreach ($f in $found) { Add-Finding 'COMPROMISED' 'Dropped file' ("{0} (created {1})" -f $f.FullName, $f.CreationTime.ToString('s')) }
+    foreach ($f in ($found | Sort-Object FullName -Unique)) {
+        Add-Finding 'COMPROMISED' 'Dropped file' ("{0} (created {1})" -f $f.FullName, $f.CreationTime.ToString('s'))
+    }
 } else {
-    Add-Finding 'OK' 'Dropped file' 'No nms*.txt / nms_stage.exe / o / e in Windows\Temp'
+    Add-Finding 'OK' 'Dropped file' 'No known dropped files (nms*, poc_nemesiis_rce.txt, o_yavah0.txt, p.ps1, 1hu1.exe, w/wx.exe) found'
 }
 
 $sorryFiles = @()
@@ -303,8 +379,11 @@ if ($sorryFiles.Count -gt 0) {
 
 $hashCandidates = @()
 $hashCandidates += Get-ChildItem -Path $tempDir -Recurse -Force -File | Where-Object { $_.Length -lt 100MB } | Select-Object -First 3000
+if (Test-Path 'C:\ProgramData\b') {
+    $hashCandidates += Get-ChildItem -Path 'C:\ProgramData\b' -Recurse -Force -File | Where-Object { $_.Length -lt 100MB }
+}
 foreach ($w in $webRoots) {
-    $hashCandidates += Get-ChildItem -Path $w -Recurse -File -Include *.aspx,*.ashx,*.asmx,*.asp,*.exe,*.dll |
+    $hashCandidates += Get-ChildItem -Path $w -Recurse -File -Include *.aspx,*.ashx,*.asmx,*.asp,*.exe,*.dll,*.ps1,*.hta |
         Where-Object { $_.CreationTime -ge $Since -or $_.LastWriteTime -ge $Since } | Select-Object -First 3000
 }
 $hashHit = $false
@@ -358,12 +437,12 @@ if ($iisPresent) {
     }
 }
 
-# ---------------- 8. Active connections to attacker IPs / 194.60.201.0/24 ----------------
+# ---------------- 8. Active connections to attacker IPs / C2 ----------------
 $conn = Get-NetTCPConnection | Where-Object { ($BadIPs -contains $_.RemoteAddress) -or ($_.RemoteAddress -like '194.60.201.*') }
 if ($conn) {
     foreach ($c in $conn) { Add-Finding 'SUSPICIOUS' 'Active connection' ("{0}:{1} state={2} pid={3}" -f $c.RemoteAddress, $c.RemotePort, $c.State, $c.OwningProcess) }
 } else {
-    Add-Finding 'OK' 'Active connection' 'No current TCP connections to known attacker IPs or 194.60.201.0/24'
+    Add-Finding 'OK' 'Active connection' 'No current TCP connections to known attacker IPs or C2 hosts'
 }
 
 # ---------------- 9. Patch status (BOTH CVEs) & Reboot check ----------------
